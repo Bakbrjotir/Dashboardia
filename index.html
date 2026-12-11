@@ -423,10 +423,17 @@ function stamp(){
   // counting from the window opening instead would hide exactly that, which is
   // the one moment this line exists to report.
   const since=uMin-WINDOW[0];
-  const stale=off?0:(since<=GRACE?Math.min(mins,since):mins);
+  // "Paused" is only honest if the snapshot on screen is from the most recent
+  // close. Measure back to that close: a snapshot older than it never arrived,
+  // and the page must say so even while the bot is off duty - otherwise a PC
+  // asleep for a week reads as a calm overnight pause, which is what happened.
+  const sinceClose=(((uMin-WINDOW[1])%1440)+1440)%1440;
+  const carried=mins<=sinceClose+20;
+  const paused=off&&carried;
+  const stale=paused?0:off?mins:(since<=GRACE&&carried?Math.min(mins,since):mins);
   const o=(((WINDOW[0]+etOffset())%1440)+1440)%1440, opens=String(Math.floor(o/60)).padStart(2,'0')+':'+String(o%60).padStart(2,'0');
-  const age=off?'paused<span class="till"> until '+opens+' ET</span>':stale<1?'just now':stale<60?stale+' min ago':Math.round(stale/60)+' h ago';
-  const dot=off?'off':stale>30?'bad':stale>12?'warn':'';
+  const age=paused?'paused<span class="till"> until '+opens+' ET</span>':stale<1?'just now':stale<60?stale+' min ago':stale<2880?Math.round(stale/60)+' h ago':Math.round(stale/1440)+' d ago';
+  const dot=paused?'off':stale>30?'bad':stale>12?'warn':'';
   $('#stamp').innerHTML='<span class="dot '+dot+'"></span><span class="lbl">UPDATED </span><b>'+hm+'<span class="day"> '+day+'</span></b> · '+age;
   const e=$('#envb'); if(latest.env){e.textContent=latest.env; e.className='envb'+(latest.env==='virtual'?'':' live'); e.hidden=false} else e.hidden=true;
 }
