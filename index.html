@@ -301,12 +301,17 @@ const fmt$=v=>(v<0?'-':'')+'$'+Math.abs(v).toLocaleString('en-US',{minimumFracti
 const fmtP=v=>{const s=v.toFixed(2); return (s==='0.00'||s==='-0.00')?'0.00%':(v>0?'+':'')+s+'%'};
 const cls=v=>v>0.005?'pos':v<-0.005?'neg':'';
 const dir=v=>v>0.005?'up':v<-0.005?'down':'flat';
-// Every clock on this page is New York's. The bot lives there - its window,
-// its day sheet, its snapshot stamps - and a reader in another zone was
-// seeing 17:00 ET rendered as 22:00 with nothing to say which it was.
-const NY={timeZone:'America/New_York'};
-const dmy=s=>new Date(s+(s.length===10?'T12:00:00-05:00':'')).toLocaleDateString('en-GB',{...NY,day:'2-digit',month:'short'}).toUpperCase();
-const dmyhm=d=>d.toLocaleString('en-GB',{...NY,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}).replace(',','').toUpperCase();
+// Every clock on this page is the owner's: Reykjavík, which is UTC all year.
+// The bot keeps New York time internally - its window, its job schedule, its
+// stamps - but every one of those is converted before it is shown, and no
+// zone is named anywhere, because there is only one.
+const TZ={timeZone:'Atlantic/Reykjavik'};
+const hmTZ=d=>new Date(d).toLocaleTimeString('en-GB',{...TZ,hour:'2-digit',minute:'2-digit'});
+const dmyTZ=d=>new Date(d).toLocaleDateString('en-GB',{...TZ,day:'2-digit',month:'short'}).toUpperCase();
+// A bare calendar date ("2026-09-16", a trade date on the market's calendar) is
+// a date, not an instant: pin it to noon UTC so no zone can roll it over.
+const dmy=s=>dmyTZ(s.length===10?s+'T12:00:00Z':s);
+const dmyhm=d=>d.toLocaleString('en-GB',{...TZ,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}).replace(',','').toUpperCase();
 const ARROW='<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 2 9 8H1z" fill="currentColor"/></svg>';
 const ARROW_DN='<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 8 1 2h8z" fill="currentColor"/></svg>';
 // Headlines are third-party text, so they are escaped before they touch the DOM.
@@ -418,7 +423,7 @@ function etNow(){ return new Date(Date.now()+etOffset()*60000); } // wall clock 
 const WINDOW=[12*60,22*60], GRACE=10;
 function stamp(){
   const t=new Date(latest.generated_at); const mins=Math.round((Date.now()-t)/60000);
-  const hm=t.toLocaleTimeString('en-GB',{...NY,hour:'2-digit',minute:'2-digit'})+' ET', day=t.toLocaleDateString('en-GB',{...NY,day:'2-digit',month:'short'});
+  const hm=hmTZ(t), day=t.toLocaleDateString('en-GB',{...TZ,day:'2-digit',month:'short'});
   const now=new Date(), uMin=now.getUTCHours()*60+now.getUTCMinutes();
   const off=uMin<WINDOW[0]||uMin>=WINDOW[1];
   // For the first few minutes of the window the bot is only waking up, so last
@@ -435,8 +440,8 @@ function stamp(){
   const carried=mins<=sinceClose+20;
   const paused=off&&carried;
   const stale=paused?0:off?mins:(since<=GRACE&&carried?Math.min(mins,since):mins);
-  const o=(((WINDOW[0]+etOffset())%1440)+1440)%1440, opens=String(Math.floor(o/60)).padStart(2,'0')+':'+String(o%60).padStart(2,'0');
-  const age=paused?'paused<span class="till"> until '+opens+' ET</span>':stale<1?'just now':stale<60?stale+' min ago':stale<2880?Math.round(stale/60)+' h ago':Math.round(stale/1440)+' d ago';
+  const opens=hmTZ(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate(),Math.floor(WINDOW[0]/60),WINDOW[0]%60));
+  const age=paused?'paused<span class="till"> until '+opens+'</span>':stale<1?'just now':stale<60?stale+' min ago':stale<2880?Math.round(stale/60)+' h ago':Math.round(stale/1440)+' d ago';
   const dot=paused?'off':stale>30?'bad':stale>12?'warn':'';
   $('#stamp').innerHTML='<span class="dot '+dot+'"></span><span class="lbl">UPDATED </span><b>'+hm+'<span class="day"> '+day+'</span></b> · '+age;
   const e=$('#envb'); if(latest.env){e.textContent=latest.env; e.className='envb'+(latest.env==='virtual'?'':' live'); e.hidden=false} else e.hidden=true;
@@ -513,7 +518,7 @@ function chart(pts,W,onPoint,mv){
   const span=t1-t0, xt=Math.min(narrow?3:5,pts.length-1);
   for(let i=0;i<=xt;i++){const t=t0+span*i/xt; const d=new Date(t);
     // a range under a day is labelled by time, a few days by date and time, longer by date alone
-    const lab=span>3*864e5?d.toLocaleDateString('en-GB',{...NY,day:'2-digit',month:'short'}).toUpperCase():span>864e5?dmyhm(d):d.toLocaleTimeString('en-GB',{...NY,hour:'2-digit',minute:'2-digit'});
+    const lab=span>3*864e5?dmyTZ(d):span>864e5?dmyhm(d):hmTZ(d);
     svg.appendChild(el('text',{x:x(t),y:H-8,'text-anchor':i===0?'start':i===xt?'end':'middle',class:'xlab'},lab))}
   // in benchmark mode the baseline IS the shared zero both curves start from
   const base=mv?0:pts[0].v; svg.appendChild(el('line',{x1:L,x2:W-R,y1:y(base),y2:y(base),stroke:css('--t4'),'stroke-width':1,'stroke-dasharray':'3 4'}));
@@ -606,33 +611,37 @@ function chartCard(title,subtitle){
   ${legend}</div>`;
 }
 
-// The wall-clock time written inside an ET timestamp, e.g. "13:49" - the bot's
-// own clock, not the viewer's.
-const etHM=s=>(typeof s==='string'&&s.length>=16)?s.slice(11,16):'';
-// Read the date out of an ET timestamp the same way - the market's own calendar,
-// so an 8pm New York headline never shows up dated tomorrow.
-const etDMY=s=>{const m=/^(\d{4})-(\d\d)-(\d\d)/.exec(s||''); return m?dmy(m[0]):''};
+// The bot stamps everything in New York time with the offset attached, so a
+// stamp is an instant and converts cleanly: an 8pm New York headline is a
+// 1am headline here, dated tomorrow, which is when it was read.
+const etHM=s=>(typeof s==='string'&&s.length>=16)?hmTZ(s):'';
+const etDMY=s=>(typeof s==='string'&&s.length>=10)?dmyTZ(s.length===10?s+'T12:00:00Z':s):'';
 const breakerText=k=>{ // one line for the Dip book's circuit breaker
   if(!k) return 'armed'; if(k.peak==null) return 'armed · no Dip session yet';
   if(k.paused_sessions) return `PAUSED · ${k.paused_sessions} sessions`;
   return `armed · ${k.drawdown_pct==null?'':fmtP(k.drawdown_pct)+' off peak'}`;
 };
 
-// The bot's day in New York time: what has run, what is next.
+// The bot's day: what has run, what is next. The schedule is kept in New York
+// minutes, because that is what the bot's own calendar is written in and what
+// "has this run yet" has to be decided against; only the display converts.
 function daySheet(){
   const b=latest.bot, now=etNow(); const hm=now.getUTCHours()*60+now.getUTCMinutes();
   const rg={up:'RISING',side:'FLAT',down:'FALLING'}[latest.regime]||'—';
   const bk=b.books, dy=b.day;
   const nextIdx=JOBS.findIndex(([t])=>parseInt(t.slice(0,2))*60+parseInt(t.slice(3))>=hm);
-  const ev=JOBS.map(([t,n],i)=>{const m=parseInt(t.slice(0,2))*60+parseInt(t.slice(3)); const k=m<hm?'done':i===nextIdx?'next':''; return `<span class="${k} t">${t}</span><span class="${k}">${n}</span>`}).join('');
-  const clock=String(now.getUTCHours()).padStart(2,'0')+':'+String(now.getUTCMinutes()).padStart(2,'0');
+  // a job time is New York wall-clock; shift it by the snapshot's own offset
+  // to land on the same instant here, then print that
+  const local=t=>{const m=parseInt(t.slice(0,2))*60+parseInt(t.slice(3))-etOffset(); return String(Math.floor(((m%1440)+1440)%1440/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+  const ev=JOBS.map(([t,n],i)=>{const m=parseInt(t.slice(0,2))*60+parseInt(t.slice(3)); const k=m<hm?'done':i===nextIdx?'next':''; return `<span class="${k} t">${local(t)}</span><span class="${k}">${n}</span>`}).join('');
+  const clock=hmTZ(Date.now());
   const today=dy&&dy.pnl!=null?`<dt>Today</dt><dd class="${cls(dy.pnl)}">${fmt$(dy.pnl)} · ${fmtP(dy.pct)}</dd>`:'';
-  const basis=dy&&dy.basis?`Today counts from ${etHM(dy.basis)} ET, the day's first snapshot, not the open.`:'';
-  return `<div class="sheet"><div class="h"><span>Day sheet</span><span>${new Date(latest.generated_at).toLocaleDateString('en-GB',{...NY,weekday:'short',day:'2-digit',month:'short'}).toUpperCase()}</span></div>
+  const basis=dy&&dy.basis?`Today counts from ${etHM(dy.basis)}, the day's first snapshot, not the open.`:'';
+  return `<div class="sheet"><div class="h"><span>Day sheet</span><span>${new Date(latest.generated_at).toLocaleDateString('en-GB',{...TZ,weekday:'short',day:'2-digit',month:'short'}).toUpperCase()}</span></div>
   <dl><dt>Market</dt><dd>${rg}</dd>${today}<dt>Dip book</dt><dd>${bk.B.open}/${bk.B.slots} slots · ${latest.regime==='up'?'may buy':'stands down'}</dd><dt>Momentum</dt><dd>${bk.C.open}/${bk.C.slots} slots · ${latest.regime==='down'?'holds cash':bk.C.open>=bk.C.slots?'full':'may buy'}</dd>
   <dt>Breaker</dt><dd>${breakerText(b.breaker)}</dd></dl>
   <div class="line"></div><div class="ev">${ev}</div>
-  <div class="line"></div><div class="foot">NEW YORK ${clock} · ${nextIdx<0?'session complete':'next: '+JOBS[nextIdx][1].toLowerCase()}${basis?'<br>'+basis:''}</div></div>`;
+  <div class="line"></div><div class="foot">${clock} · ${nextIdx<0?'session complete':'next: '+JOBS[nextIdx][1].toLowerCase()}${basis?'<br>'+basis:''}</div></div>`;
 }
 
 // Closed trades. Cancelled orders never enter this list - the bot keeps them
@@ -714,7 +723,7 @@ const card=(title,subtitle,inner,badge)=>`<div class="card"><div class="card-h">
 function newsItems(){return (news&&Array.isArray(news.items))?news.items.filter(i=>i&&i.symbol&&i.title):[]}
 function newsItem(i){
   const u=safeUrl(i.url), d=etDMY(i.published), h=etHM(i.published);
-  return `<div class="ni"><div class="ni-m"><span>${d&&h?d+' '+h+' ET':''}</span><span>${esc(i.source||host(i.url))}</span></div>
+  return `<div class="ni"><div class="ni-m"><span>${d&&h?d+' '+h:''}</span><span>${esc(i.source||host(i.url))}</span></div>
   ${u?`<a class="ni-t" href="${u}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>`:`<span class="ni-t">${esc(i.title)}</span>`}
   ${i.summary?`<p class="ni-s">${esc(i.summary)}</p>`:''}</div>`;
 }
@@ -740,7 +749,7 @@ function feedSheet(){
   const t=new Date(news.generated_at), mins=isNaN(t)?null:Math.round((Date.now()-t)/60000);
   const age=mins==null?'':mins<1?'just now':mins<60?mins+' min ago':Math.round(mins/60)+' h ago';
   return `<div class="sheet"><div class="h"><span>Feed</span><span>${etDMY(news.generated_at)}</span></div>
-  <dl><dt>Gathered</dt><dd>${etHM(news.generated_at)||'—'} ET${age?' · '+age:''}</dd><dt>Headlines</dt><dd>${items.length}</dd><dt>Names</dt><dd>${names.size}</dd></dl>
+  <dl><dt>Gathered</dt><dd>${etHM(news.generated_at)||'—'}${age?' · '+age:''}</dd><dt>Headlines</dt><dd>${items.length}</dd><dt>Names</dt><dd>${names.size}</dd></dl>
   ${top?`<div class="line"></div><dl>${top}</dl>`:''}
   <div class="line"></div><div class="foot">Gathered by the bot. Headlines are the sources' own words; nothing here is a trading signal.</div></div>`;
 }
@@ -762,7 +771,7 @@ function render(){
     const d=b.equity-b.stake, bk=b.books, k=b.breaker||{}, dy=b.day;
     const rg={up:'rising',side:'flat',down:'falling'}[latest.regime]||'—';
     // "today" is from the first snapshot of the ET date, which may be well after the open - so the chip says when
-    const today=dy&&dy.pnl!=null?`<div class="chip ${dir(dy.pnl)}"><span class="k">Today</span>${dir(dy.pnl)==='down'?ARROW_DN:ARROW}<span class="n ${cls(dy.pnl)}">${fmt$(dy.pnl)} · ${fmtP(dy.pct)}</span><small>from ${etHM(dy.basis)} ET</small></div>`:'';
+    const today=dy&&dy.pnl!=null?`<div class="chip ${dir(dy.pnl)}"><span class="k">Today</span>${dir(dy.pnl)==='down'?ARROW_DN:ARROW}<span class="n ${cls(dy.pnl)}">${fmt$(dy.pnl)} · ${fmtP(dy.pct)}</span><small>from ${etHM(dy.basis)}</small></div>`:'';
     head=hero(b.equity,`STAKE ${fmt$(b.stake)} · CASH ${fmt$(b.cash)}`,d,b.pct,`<div class="regime ${latest.regime==='up'?'up':latest.regime==='down'?'down':''}"><span class="dot"></span>Market ${rg}</div>${today}${vsChip()}`,'vs stake');
     const ddPct=k.drawdown_pct!=null&&k.trip_pct?Math.abs(k.drawdown_pct)/Math.abs(k.trip_pct)*100:0;
     const breaker=k.peak==null?['Breaker','armed','','Dip book · no session yet']
@@ -794,7 +803,7 @@ function render(){
     const items=newsItems(), names=new Set(items.map(i=>i.symbol));
     head=`<div class="hero"><div><div class="val word">Headlines</div><div class="sub">FOR THE NAMES THE BOT HOLDS</div></div>
       <div class="chips"><div class="regime">${items.length} headline${items.length===1?'':'s'} · ${names.size} name${names.size===1?'':'s'}</div></div></div>`;
-    const feed=news?card('By position','Newest first. Each headline links to its source.',newsFeed(),(news.generated_at?etHM(news.generated_at)+' ET':''))
+    const feed=news?card('By position','Newest first. Each headline links to its source.',newsFeed(),(news.generated_at?etHM(news.generated_at):''))
       :card('No feed yet','Headlines appear here once the bot publishes them.','');
     body=`<div class="page"><div class="two">${feed}${feedSheet()}</div></div>`;
   } else {
